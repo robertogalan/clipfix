@@ -1,0 +1,26 @@
+# Maintainer: Roberto Galan <hi@robertogalan.com>
+pkgname=clipfix
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Clean AI and terminal junk out of the clipboard and paste it with one key (Hyprland)'
+arch=('any')
+url='https://github.com/robertogalan/clipfix'
+license=('MIT')
+depends=('hyprland' 'nodejs' 'wl-clipboard' 'libnotify')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+check() {
+  cd "$pkgname-$pkgver"
+  /usr/bin/node --test test/clipfix.test.js
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 src/clipfix-paste "$pkgdir/usr/lib/clipfix/clipfix-paste"
+  install -Dm644 src/ai-cleaner.js "$pkgdir/usr/lib/clipfix/ai-cleaner.js"
+  install -d "$pkgdir/usr/bin"
+  ln -s ../lib/clipfix/clipfix-paste "$pkgdir/usr/bin/clipfix-paste"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

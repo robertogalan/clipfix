@@ -1,0 +1,3 @@
+/packaging/*
+!/packaging/PKGBUILD
+!/packaging/.SRCINFO

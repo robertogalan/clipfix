@@ -1,0 +1,87 @@
+#!/usr/bin/node
+// clipfix-paste: clean the clipboard text, then paste it into the focused window.
+// Cleaning is https://robertogalan.github.io/ai-cleaner/ on its default settings.
+'use strict';
+
+const { spawnSync } = require('child_process');
+const { createHash } = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const TEXT_TYPES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'TEXT', 'STRING'];
+// Images, copied files and password manager entries are pasted untouched.
+const SKIP = /^(image\/|text\/uri-list$|x-special\/|x-kde-passwordManagerHint$)/;
+
+// Runs inside Hyprland. Key down and up are sent separately because a single
+// send_shortcut can leave the synthetic key stuck. Terminals are recognised by
+// Omarchy's "terminal" tag, or by class on other Hyprland setups.
+const PASTE_LUA = `
+local w = hl.get_active_window()
+local terminal = false
+if w then
+  for _, tag in ipairs(w.tags or {}) do
+    if tag:gsub("%*$", "") == "terminal" then terminal = true end
+  end
+  local class = (w.class or ""):lower()
+  for _, name in ipairs({ "foot", "kitty", "alacritty", "ghostty", "wezterm", "konsole" }) do
+    if class:find(name, 1, true) then terminal = true end
+  end
+end
+local mods, key = "CTRL", "V"
+if terminal then mods, key = "SHIFT", "Insert" end
+hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "down" }))
+hl.timer(function()
+  hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "up" }))
+end, { timeout = 50, type = "oneshot" })
+`;
+
+const hash = (s) => createHash('sha256').update(s).digest('hex');
+const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function cleanClipboard() {
+  const list = spawnSync('wl-paste', ['--list-types'], { encoding: 'utf8' });
+  if (list.error) throw new Error('wl-paste not found');
+  const types = (list.stdout || '').split('\n').filter(Boolean);
+  if (types.some((t) => SKIP.test(t))) return 'pasted as-is (not plain text)';
+  const type = TEXT_TYPES.find((t) => types.includes(t));
+  if (!type) return 'pasted as-is (no text)';
+
+  const read = spawnSync('wl-paste', ['--no-newline', '--type', type],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (read.status !== 0) throw new Error('could not read the clipboard');
+  const original = read.stdout;
+
+  // Only a hash is kept, so a second press does not clean the same text twice.
+  const state = process.env.XDG_RUNTIME_DIR && path.join(process.env.XDG_RUNTIME_DIR, 'clipfix-last');
+  let last = '';
+  try { last = fs.readFileSync(state, 'utf8'); } catch (e) { /* first run */ }
+  if (hash(original) === last) return 'already clean';
+
+  const { clean, DEFAULTS, describe } = require('./ai-cleaner.js');
+  const cleaned = clean(original, DEFAULTS);
+  if (!cleaned) return 'pasted as-is (nothing left after cleaning)';
+
+  // stdout/stderr must not be pipes: wl-copy stays alive to serve the clipboard.
+  const write = spawnSync('wl-copy', ['--type', 'text/plain'],
+    { input: cleaned, stdio: ['pipe', 'ignore', 'ignore'] });
+  if (write.status !== 0) throw new Error('could not write the clipboard');
+  if (state) fs.writeFileSync(state, hash(cleaned), { mode: 0o600 });
+  wait(40);
+  return describe() || (cleaned === original ? 'nothing to clean' : 'spacing cleaned');
+}
+
+let message;
+try {
+  message = cleanClipboard();
+} catch (e) {
+  message = 'NOT cleaned: ' + e.message;
+}
+
+const sent = spawnSync('hyprctl', ['eval', PASTE_LUA], { encoding: 'utf8' });
+const pasted = sent.status === 0 && /^ok/.test(sent.stdout || '');
+if (!pasted) {
+  message = 'paste failed: ' + ((sent.stdout || '') + (sent.stderr || '')).trim();
+  console.error(message);
+}
+spawnSync('notify-send', ['-t', '2500', '-a', 'clipfix', 'clipfix', message]);
+process.exitCode = pasted ? 0 : 1;
