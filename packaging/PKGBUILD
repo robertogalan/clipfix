@@ -8,7 +8,7 @@ url='https://github.com/robertogalan/clipfix'
 license=('MIT')
 depends=('hyprland' 'nodejs' 'wl-clipboard' 'libnotify')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('4fc3a713a919210e94c4abe5a26d453e1bfed41a0a81d6f059fc8a8288d96a50')
 
 check() {
   cd "$pkgname-$pkgver"
